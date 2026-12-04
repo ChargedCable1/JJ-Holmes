@@ -1,0 +1,1 @@
+export { SpecComparisonTable } from "./SpecComparisonTable";
