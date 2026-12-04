@@ -11,24 +11,55 @@ const transporter = nodemailer.createTransport({
   },
 });
 
-router.post("/quote", async (req, res) => {
-  const { name, phone, email, serviceType, location, message } = req.body;
+/** Escape user input before interpolating into the email HTML. */
+const escapeHtml = (value: unknown): string =>
+  String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 
-  if (!name || !phone || !email || !serviceType || !location) {
-    res.status(400).json({ error: "Missing required fields" });
+/** Strip CR/LF so user input can't inject extra mail headers. */
+const safeHeader = (value: unknown): string =>
+  String(value ?? "").replace(/[\r\n]+/g, " ").trim();
+
+const serviceLabels: Record<string, string> = {
+  drilling: "Borehole Drilling",
+  installation: "Pump Installation",
+  repairs: "Repairs & Maintenance",
+  testing: "Borehole Testing",
+  solar: "Solar Pump System",
+  tanks: "Water Tank Supply",
+};
+
+router.post("/quote", async (req, res) => {
+  // Accepts both the legacy flat payload and the commissioning-wizard payload
+  // (province, area, primaryUse, existingBorehole, notes, ...).
+  const body = req.body ?? {};
+  const { name, phone, email, serviceType, location, message, province, area } = body;
+
+  if (!name || !phone) {
+    res.status(400).json({ error: "Missing required fields: name and phone" });
     return;
   }
 
-  const serviceLabels: Record<string, string> = {
-    drilling: "Borehole Drilling",
-    installation: "Pump Installation",
-    repairs: "Repairs & Maintenance",
-    testing: "Borehole Testing",
-    solar: "Solar Pump System",
-    tanks: "Water Tank Supply",
-  };
+  const safeName = escapeHtml(name);
+  const safePhone = escapeHtml(phone);
+  const safeEmail = escapeHtml(email);
+  const safeLocation = escapeHtml(
+    location ?? [area, province].filter(Boolean).join(", ") ?? "Not specified",
+  );
+  const safeMessage = escapeHtml(message);
+  const serviceLabel = escapeHtml(
+    serviceLabels[serviceType as string] ?? serviceType ?? "Borehole commissioning request",
+  );
 
-  const serviceLabel = serviceLabels[serviceType] ?? serviceType;
+  const row = (label: string, value: string) => `
+          <tr>
+            <td style="padding: 10px 0; border-bottom: 1px solid #f0f0f0; color: #666; width: 40%; font-weight: bold;">${label}</td>
+            <td style="padding: 10px 0; border-bottom: 1px solid #f0f0f0; color: #111;">${value}</td>
+          </tr>`;
 
   const htmlBody = `
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e0e0e0; border-radius: 8px; overflow: hidden;">
@@ -38,31 +69,12 @@ router.post("/quote", async (req, res) => {
       </div>
       <div style="padding: 32px; background: #ffffff;">
         <table style="width: 100%; border-collapse: collapse;">
-          <tr>
-            <td style="padding: 10px 0; border-bottom: 1px solid #f0f0f0; color: #666; width: 40%; font-weight: bold;">Full Name</td>
-            <td style="padding: 10px 0; border-bottom: 1px solid #f0f0f0; color: #111;">${name}</td>
-          </tr>
-          <tr>
-            <td style="padding: 10px 0; border-bottom: 1px solid #f0f0f0; color: #666; font-weight: bold;">Phone Number</td>
-            <td style="padding: 10px 0; border-bottom: 1px solid #f0f0f0; color: #111;">${phone}</td>
-          </tr>
-          <tr>
-            <td style="padding: 10px 0; border-bottom: 1px solid #f0f0f0; color: #666; font-weight: bold;">Email Address</td>
-            <td style="padding: 10px 0; border-bottom: 1px solid #f0f0f0; color: #111;">${email}</td>
-          </tr>
-          <tr>
-            <td style="padding: 10px 0; border-bottom: 1px solid #f0f0f0; color: #666; font-weight: bold;">Service Required</td>
-            <td style="padding: 10px 0; border-bottom: 1px solid #f0f0f0; color: #111;">${serviceLabel}</td>
-          </tr>
-          <tr>
-            <td style="padding: 10px 0; border-bottom: 1px solid #f0f0f0; color: #666; font-weight: bold;">Location / Area</td>
-            <td style="padding: 10px 0; border-bottom: 1px solid #f0f0f0; color: #111;">${location}</td>
-          </tr>
-          ${message ? `
-          <tr>
-            <td style="padding: 10px 0; color: #666; font-weight: bold; vertical-align: top;">Additional Details</td>
-            <td style="padding: 10px 0; color: #111;">${message}</td>
-          </tr>` : ""}
+          ${row("Full Name", safeName)}
+          ${row("Phone Number", safePhone)}
+          ${safeEmail ? row("Email Address", safeEmail) : ""}
+          ${row("Service Required", serviceLabel)}
+          ${row("Location / Area", safeLocation)}
+          ${safeMessage ? row("Additional Details", safeMessage) : ""}
         </table>
       </div>
       <div style="background: #f7f9fc; padding: 16px 32px; text-align: center; color: #999; font-size: 12px;">
@@ -75,12 +87,12 @@ router.post("/quote", async (req, res) => {
     await transporter.sendMail({
       from: `"JJ Holmes Borehole Pumps" <${process.env.SMTP_USER}>`,
       to: ["holmesjj@mweb.co.za", "poes5503@gmail.com"],
-      replyTo: email,
-      subject: `New Quote Request from ${name} — ${serviceLabel}`,
+      ...(email ? { replyTo: safeHeader(email) } : {}),
+      subject: `New Quote Request from ${safeHeader(name)} — ${safeHeader(serviceLabel)}`,
       html: htmlBody,
     });
 
-    req.log.info({ name, serviceType, location }, "Quote email sent");
+    req.log.info({ name, serviceType, location: safeLocation }, "Quote email sent");
     res.json({ success: true });
   } catch (err) {
     req.log.error({ err }, "Failed to send quote email");
