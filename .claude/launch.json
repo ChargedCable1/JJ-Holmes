@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "jj-holmes-editorial",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["serve", ".", "-p", "4174"],
+      "port": 4174
+    },
+    {
+      "name": "jj-borehole-dev",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--dir", "artifacts/jj-borehole", "run", "dev"],
+      "port": 4173
+    }
+  ]
+}
